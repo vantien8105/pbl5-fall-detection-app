@@ -4,6 +4,7 @@ import 'package:timer_count_down/timer_count_down.dart';
 
 import '../../providers/alert_provider.dart';
 import '../../providers/app_provider.dart';
+import '../../providers/realtime_provider.dart';
 
 class AlertScreen extends StatelessWidget {
   const AlertScreen({super.key});
@@ -12,11 +13,63 @@ class AlertScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = context.watch<AppProvider>();
     final alertState = context.watch<AlertProvider>();
+    final realtimeState = context.watch<RealtimeProvider>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Fall Alert')),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      realtimeState.isConnected
+                          ? 'Realtime: Connected'
+                          : 'Realtime: Disconnected',
+                      style: TextStyle(
+                        color: realtimeState.isConnected
+                            ? Colors.green.shade700
+                            : Colors.red.shade700,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      realtimeState.lastFallEvent == null
+                          ? 'Last fall event: none'
+                          : 'Last fall event: ${realtimeState.lastFallEvent?.timestamp?.toIso8601String() ?? 'received'}',
+                    ),
+                    if (realtimeState.lastError != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        realtimeState.lastError!,
+                        style: TextStyle(color: Colors.orange.shade800),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: realtimeState.startSession,
+                          child: const Text('Start Session'),
+                        ),
+                        OutlinedButton(
+                          onPressed: realtimeState.reconnect,
+                          child: const Text('Reconnect Socket'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           Expanded(
             child: appState.role == UserRole.owner
                 ? _buildOwnerUi(alertState)
