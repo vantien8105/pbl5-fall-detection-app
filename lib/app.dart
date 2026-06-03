@@ -6,8 +6,11 @@ import 'core/constants/app_colors.dart';
 import 'providers/alert_provider.dart';
 import 'providers/app_provider.dart';
 import 'providers/emergency_contact_provider.dart';
+import 'providers/fall_history_provider.dart';
+import 'providers/network_config_provider.dart';
 import 'providers/profile_provider.dart';
 import 'providers/realtime_provider.dart';
+import 'services/notification_service.dart';
 import 'screens/main_wrapper.dart';
 
 class FallDetectionApp extends StatelessWidget {
@@ -15,7 +18,7 @@ class FallDetectionApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final serverUrl =
+    final defaultServerUrl =
         dotenv.env['SOCKET_SERVER_URL'] ??
         dotenv.env['SERVER_URL'] ??
         'http://10.0.2.2:3000';
@@ -23,16 +26,44 @@ class FallDetectionApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AppProvider()),
-        ChangeNotifierProvider(create: (_) => AlertProvider()),
+        ChangeNotifierProvider(create: (_) => AlertProvider()..initialize()),
         ChangeNotifierProvider(create: (_) => ProfileProvider()),
         ChangeNotifierProvider(create: (_) => EmergencyContactProvider()),
-        ChangeNotifierProxyProvider<AlertProvider, RealtimeProvider>(
+        ChangeNotifierProvider(
+          create: (_) =>
+              FallHistoryProvider(serverUrl: defaultServerUrl)..initialize(),
+        ),
+        ChangeNotifierProvider(
+          create: (_) =>
+              NetworkConfigProvider(defaultServerUrl: defaultServerUrl)
+                ..initialize(),
+        ),
+        ChangeNotifierProxyProvider2<
+          AlertProvider,
+          NetworkConfigProvider,
+          RealtimeProvider
+        >(
           create: (context) => RealtimeProvider(
-            serverUrl: serverUrl,
+            serverUrl: defaultServerUrl,
             alertProvider: context.read<AlertProvider>(),
           ),
-          update: (context, alertProvider, realtimeProvider) {
+          update: (context, alertProvider, networkProvider, realtimeProvider) {
             realtimeProvider?.attachAlertProvider(alertProvider);
+            realtimeProvider?.updateServerUrl(networkProvider.serverUrl);
+            context.read<FallHistoryProvider>().updateServerUrl(
+              networkProvider.serverUrl,
+            );
+
+            final role = context.read<AppProvider>().role == UserRole.owner
+                ? 'owner'
+                : 'relative';
+            Future.microtask(() async {
+              await NotificationService.instance.syncRegistration(
+                serverUrl: networkProvider.serverUrl,
+                role: role,
+              );
+            });
+
             return realtimeProvider!;
           },
         ),
