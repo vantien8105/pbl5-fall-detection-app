@@ -1,70 +1,111 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/contact_model.dart';
+import '../services/emergency_contact_db.dart';
 
 class EmergencyContactProvider extends ChangeNotifier {
+  EmergencyContactProvider() {
+    unawaited(_initialize());
+  }
+
   EmergencyContactData _data = const EmergencyContactData(
-    priorityCallContacts: [
-      ContactModel(name: 'Anh Hai', phone: '+84 912 345 678'),
-      ContactModel(name: 'Co Lan', phone: '+84 933 888 123'),
-    ],
-    broadcastSmsContacts: [
-      ContactModel(name: 'Chi Mai', phone: '+84 901 222 999'),
-      ContactModel(name: 'Chu Binh', phone: '+84 907 101 202'),
-    ],
+    emergencyContacts: [],
   );
+  bool _loading = false;
 
   EmergencyContactData get data => _data;
+  bool get isLoading => _loading;
 
-  void addPriorityCallContact(ContactModel contact) {
-    final updated = [..._data.priorityCallContacts, contact];
-    _data = _data.copyWith(priorityCallContacts: updated);
+  Future<void> _initialize() async {
+    _loading = true;
+    notifyListeners();
+
+    try {
+      final loaded = await EmergencyContactDb.instance.getAllOrdered();
+
+      _data = _data.copyWith(emergencyContacts: loaded);
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> addEmergencyContact(ContactModel contact) async {
+    final priority = _data.emergencyContacts.length + 1;
+    await EmergencyContactDb.instance.insertContact(
+      name: contact.name,
+      phone: contact.phone,
+      priority: priority,
+    );
+    final loaded = await EmergencyContactDb.instance.getAllOrdered();
+    _data = _data.copyWith(emergencyContacts: loaded);
     notifyListeners();
   }
 
-  void updatePriorityCallContact(int index, ContactModel contact) {
-    final updated = [..._data.priorityCallContacts];
+  Future<void> updateEmergencyContact(int index, ContactModel contact) async {
+    final updated = [..._data.emergencyContacts];
     if (index < 0 || index >= updated.length) {
       return;
     }
-    updated[index] = contact;
-    _data = _data.copyWith(priorityCallContacts: updated);
+
+    final current = updated[index];
+    final next = contact.copyWith(id: current.id, priority: current.priority);
+    await EmergencyContactDb.instance.updateContact(next);
+    updated[index] = next;
+    _data = _data.copyWith(emergencyContacts: updated);
     notifyListeners();
   }
 
-  void removePriorityCallContact(int index) {
-    final updated = [..._data.priorityCallContacts];
+  Future<void> removeEmergencyContact(int index) async {
+    final updated = [..._data.emergencyContacts];
     if (index < 0 || index >= updated.length) {
       return;
     }
+
+    final removed = updated[index];
+    if (removed.id == null) {
+      return;
+    }
+
+    await EmergencyContactDb.instance.deleteById(removed.id!);
     updated.removeAt(index);
-    _data = _data.copyWith(priorityCallContacts: updated);
+    await EmergencyContactDb.instance.replacePriorities(updated);
+    final loaded = await EmergencyContactDb.instance.getAllOrdered();
+    _data = _data.copyWith(emergencyContacts: loaded);
     notifyListeners();
   }
 
-  void addBroadcastSmsContact(ContactModel contact) {
-    final updated = [..._data.broadcastSmsContacts, contact];
-    _data = _data.copyWith(broadcastSmsContacts: updated);
-    notifyListeners();
-  }
-
-  void updateBroadcastSmsContact(int index, ContactModel contact) {
-    final updated = [..._data.broadcastSmsContacts];
-    if (index < 0 || index >= updated.length) {
+  Future<void> increasePriority(int index) async {
+    final updated = [..._data.emergencyContacts];
+    if (index <= 0 || index >= updated.length) {
       return;
     }
-    updated[index] = contact;
-    _data = _data.copyWith(broadcastSmsContacts: updated);
+
+    final current = updated[index];
+    updated[index] = updated[index - 1];
+    updated[index - 1] = current;
+
+    await EmergencyContactDb.instance.replacePriorities(updated);
+    final loaded = await EmergencyContactDb.instance.getAllOrdered();
+    _data = _data.copyWith(emergencyContacts: loaded);
     notifyListeners();
   }
 
-  void removeBroadcastSmsContact(int index) {
-    final updated = [..._data.broadcastSmsContacts];
-    if (index < 0 || index >= updated.length) {
+  Future<void> decreasePriority(int index) async {
+    final updated = [..._data.emergencyContacts];
+    if (index < 0 || index >= updated.length - 1) {
       return;
     }
-    updated.removeAt(index);
-    _data = _data.copyWith(broadcastSmsContacts: updated);
+
+    final current = updated[index];
+    updated[index] = updated[index + 1];
+    updated[index + 1] = current;
+
+    await EmergencyContactDb.instance.replacePriorities(updated);
+    final loaded = await EmergencyContactDb.instance.getAllOrdered();
+    _data = _data.copyWith(emergencyContacts: loaded);
     notifyListeners();
   }
 }
