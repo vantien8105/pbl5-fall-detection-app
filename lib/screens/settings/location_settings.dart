@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../services/location_service.dart';
 
@@ -14,12 +13,9 @@ class LocationSettingsScreen extends StatefulWidget {
 class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
   final LocationService _locationService = LocationService();
 
-  GoogleMapController? _mapController;
   LocationPermission? _permission;
   bool _serviceEnabled = false;
   bool _isLoading = true;
-  String? _error;
-  Position? _position;
 
   @override
   void initState() {
@@ -30,7 +26,6 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
   Future<void> _loadLocation() async {
     setState(() {
       _isLoading = true;
-      _error = null;
     });
 
     final serviceEnabled = await _locationService.isServiceEnabled();
@@ -48,7 +43,6 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
     if (!serviceEnabled) {
       setState(() {
         _isLoading = false;
-        _error = 'Location service is disabled. Please enable GPS on device.';
       });
       return;
     }
@@ -57,31 +51,13 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
         permission == LocationPermission.deniedForever) {
       setState(() {
         _isLoading = false;
-        _error = 'Location permission is not granted.';
       });
       return;
     }
 
-    try {
-      final position = await _locationService.getCurrentPosition();
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _position = position;
-        _isLoading = false;
-      });
-      _animateToCurrentLocation();
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _isLoading = false;
-        _error = 'Unable to fetch current location.';
-      });
-    }
+    setState(() {
+      _isLoading = false;
+    });
   }
 
   Future<void> _requestPermission() async {
@@ -95,45 +71,14 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
     });
 
     if (permission == LocationPermission.deniedForever) {
-      setState(() {
-        _error =
-            'Permission denied forever. Please allow location in app settings.';
-      });
       return;
     }
 
     await _loadLocation();
   }
 
-  void _animateToCurrentLocation() {
-    final position = _position;
-    final controller = _mapController;
-    if (position == null || controller == null) {
-      return;
-    }
-    controller.animateCamera(
-      CameraUpdate.newLatLngZoom(
-        LatLng(position.latitude, position.longitude),
-        16,
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _mapController?.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final position = _position;
-    final canShowMap =
-        position != null &&
-        _permission != LocationPermission.denied &&
-        _permission != LocationPermission.deniedForever &&
-        _serviceEnabled;
-
     return Scaffold(
       appBar: AppBar(title: const Text('Location Settings')),
       body: Padding(
@@ -156,7 +101,7 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
                   child: ElevatedButton.icon(
                     onPressed: _requestPermission,
                     icon: const Icon(Icons.my_location),
-                    label: const Text('Grant Location Permission'),
+                    label: const Text('Grant Permission'),
                   ),
                 ),
               ],
@@ -166,63 +111,30 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _loadLocation,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Refresh Location'),
+                    onPressed: _locationService.openLocationSettings,
+                    icon: const Icon(Icons.gps_fixed),
+                    label: const Text('Enable GPS'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : canShowMap
-                    ? GoogleMap(
-                        initialCameraPosition: CameraPosition(
-                          target: LatLng(position.latitude, position.longitude),
-                          zoom: 16,
-                        ),
-                        myLocationEnabled: true,
-                        myLocationButtonEnabled: true,
-                        zoomControlsEnabled: false,
-                        onMapCreated: (controller) {
-                          _mapController = controller;
-                        },
-                        markers: {
-                          Marker(
-                            markerId: const MarkerId('current_position'),
-                            position: LatLng(
-                              position.latitude,
-                              position.longitude,
-                            ),
-                            infoWindow: const InfoWindow(
-                              title: 'Current Position',
-                            ),
-                          ),
-                        },
-                      )
-                    : Container(
-                        color: const Color(0xFFF3F4F6),
-                        child: Center(
-                          child: Text(
-                            _error ?? 'Location is not available yet.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ),
-              ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _locationService.openAppSettings,
+                    icon: const Icon(Icons.settings),
+                    label: const Text('App Settings'),
+                  ),
+                ),
+              ],
             ),
-            if (position != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                'Lat: ${position.latitude.toStringAsFixed(6)} | Lng: ${position.longitude.toStringAsFixed(6)}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.only(top: 16),
+                child: Center(child: CircularProgressIndicator()),
               ),
-            ],
           ],
         ),
       ),
@@ -239,6 +151,6 @@ class _LocationSettingsScreenState extends State<LocationSettingsScreen> {
     if (_permission == LocationPermission.deniedForever) {
       return 'Permission denied forever. Open app settings to allow location.';
     }
-    return 'Location access is ready. You can see current position on the map.';
+    return 'Location access is ready.';
   }
 }

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/user_model.dart';
 import '../../providers/app_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../../providers/realtime_provider.dart';
 import '../../services/location_service.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -19,9 +21,6 @@ class _HomeScreenState extends State<HomeScreen> {
   static const LatLng _hoaKhanh = LatLng(16.0765, 108.1484);
 
   final LocationService _locationService = LocationService();
-
-  GoogleMapController? _mapController;
-  LocationPermission? _permission;
   Position? _position;
   bool _loadingLocation = true;
   String? _locationError;
@@ -51,7 +50,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!serviceEnabled) {
       setState(() {
-        _permission = permission;
         _loadingLocation = false;
         _locationError =
             'Location service is disabled. Please enable GPS and try again.';
@@ -61,7 +59,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!_hasLocationPermission(permission)) {
       setState(() {
-        _permission = permission;
         _loadingLocation = false;
         _locationError = permission == LocationPermission.deniedForever
             ? 'Permission denied forever. Open app settings to allow location.'
@@ -76,17 +73,14 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
       setState(() {
-        _permission = permission;
         _position = position;
         _loadingLocation = false;
       });
-      _animateToCurrentLocation();
     } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
-        _permission = permission;
         _loadingLocation = false;
         _locationError = 'Unable to fetch current location right now.';
       });
@@ -98,30 +92,11 @@ class _HomeScreenState extends State<HomeScreen> {
         permission == LocationPermission.whileInUse;
   }
 
-  void _animateToCurrentLocation() {
-    final position = _position;
-    final mapController = _mapController;
-    if (position == null || mapController == null) {
-      return;
-    }
-    mapController.animateCamera(
-      CameraUpdate.newLatLngZoom(
-        LatLng(position.latitude, position.longitude),
-        16,
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _mapController?.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final appProvider = context.watch<AppProvider>();
     final profileProvider = context.watch<ProfileProvider>();
+    final realtimeProvider = context.watch<RealtimeProvider>();
     final isOwner = appProvider.role == UserRole.owner;
 
     final title = isOwner ? 'Owner Dashboard' : 'Relative Dashboard';
@@ -139,6 +114,8 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(height: 20),
           _sectionTitle('Live Mock Data'),
           const SizedBox(height: 10),
+          _connectionCard(realtimeProvider),
+          const SizedBox(height: 12),
           _heartRateMonitor(profileProvider.mockHeartRate),
           const SizedBox(height: 12),
           _locationMapCard(profileProvider.mockCurrentLocation),
@@ -274,9 +251,43 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _connectionCard(RealtimeProvider realtimeProvider) {
+    final connected = realtimeProvider.isConnected;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: connected ? const Color(0xFFE8FFF3) : const Color(0xFFFFF1F0),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            connected ? Icons.wifi : Icons.wifi_off,
+            color: connected
+                ? const Color(0xFF0A7A4B)
+                : const Color(0xFFB42318),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              connected
+                  ? 'Realtime connection: Online'
+                  : 'Realtime connection: Offline (auto reconnecting)',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: connected
+                    ? const Color(0xFF0A7A4B)
+                    : const Color(0xFFB42318),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _locationMapCard(String fallbackLocationText) {
-    final hasPermission =
-        _permission != null && _hasLocationPermission(_permission!);
     final currentLatLng = _position == null
         ? _hoaKhanh
         : LatLng(_position!.latitude, _position!.longitude);
@@ -300,11 +311,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 'Current Location',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
-              TextButton.icon(
-                onPressed: () => _loadLocation(requestIfDenied: false),
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Refresh'),
-              ),
             ],
           ),
           if (_locationError != null) ...[
@@ -321,56 +327,38 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _loadLocation(requestIfDenied: true),
-                icon: const Icon(Icons.my_location),
-                label: const Text('Grant Permission'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _locationService.openLocationSettings,
-                icon: const Icon(Icons.gps_fixed),
-                label: const Text('Enable GPS'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _locationService.openAppSettings,
-                icon: const Icon(Icons.settings),
-                label: const Text('App Settings'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: SizedBox(
               height: 220,
               child: _loadingLocation
                   ? const Center(child: CircularProgressIndicator())
-                  : GoogleMap(
-                      initialCameraPosition: CameraPosition(
-                        target: currentLatLng,
-                        zoom: _position == null ? 14.5 : 16,
+                  : FlutterMap(
+                      options: MapOptions(
+                        initialCenter: currentLatLng,
+                        initialZoom: _position == null ? 14.5 : 16,
                       ),
-                      myLocationEnabled: hasPermission,
-                      myLocationButtonEnabled: hasPermission,
-                      zoomControlsEnabled: false,
-                      onMapCreated: (controller) {
-                        _mapController = controller;
-                      },
-                      markers: {
-                        Marker(
-                          markerId: const MarkerId('home_location_marker'),
-                          position: currentLatLng,
-                          infoWindow: InfoWindow(
-                            title: _position == null
-                                ? 'Hoa Khanh, Da Nang (fallback)'
-                                : 'Current position',
-                          ),
+                      children: [
+                        TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.example.fall_detection',
                         ),
-                      },
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: currentLatLng,
+                              width: 40,
+                              height: 40,
+                              child: const Icon(
+                                Icons.location_on,
+                                size: 34,
+                                color: Color(0xFFD32F2F),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
             ),
           ),
