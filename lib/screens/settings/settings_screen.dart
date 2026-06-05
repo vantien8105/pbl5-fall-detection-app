@@ -224,7 +224,7 @@ class SettingsScreen extends StatelessWidget {
               controller: controller,
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
-                hintText: 'Example: 192.168.1.23',
+                hintText: 'Example: 10.195.218.150',
                 labelText: 'Laptop IPv4',
               ),
               validator: (value) {

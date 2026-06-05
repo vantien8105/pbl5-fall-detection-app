@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../services/api_service.dart';
+import '../services/location_service.dart';
 import 'alert_provider.dart';
 
 class RealtimeProvider extends ChangeNotifier {
@@ -18,28 +20,50 @@ class RealtimeProvider extends ChangeNotifier {
   }
 
   ApiService _apiService;
+  final LocationService _locationService = LocationService();
   final String? _authToken;
   String _serverUrl;
+  String _role = 'owner';
 
   late AlertProvider _alertProvider;
   StreamSubscription<FallDetectedEvent>? _fallSubscription;
+  StreamSubscription<HeartRateUpdate>? _heartRateSubscription;
   StreamSubscription<bool>? _connectionSubscription;
   Timer? _consistencyTimer;
+  Timer? _deviceStatusTimer;
+  Timer? _wearerLocationTimer;
 
   bool _started = false;
   bool _disposed = false;
   bool _isConnected = false;
+  bool _deviceStatusInFlight = false;
+  bool _wearerLocationInFlight = false;
   DateTime? _lastAlertSyncAt;
   FallDetectedEvent? _lastFallEvent;
+  int? _latestBpm;
+  DateTime? _latestBpmAt;
+  Map<String, dynamic>? _wearerLocation;
+  DateTime? _wearerLocationAt;
   String? _lastError;
 
   bool get isConnected => _isConnected;
   FallDetectedEvent? get lastFallEvent => _lastFallEvent;
+  int? get latestBpm => _latestBpm;
+  DateTime? get latestBpmAt => _latestBpmAt;
+  Map<String, dynamic>? get wearerLocation => _wearerLocation;
+  DateTime? get wearerLocationAt => _wearerLocationAt;
   String? get lastError => _lastError;
   String get serverUrl => _serverUrl;
 
   void attachAlertProvider(AlertProvider provider) {
     _alertProvider = provider;
+  }
+
+  void updateRole(String role) {
+    final normalized = role.toLowerCase() == 'relative' ? 'relative' : 'owner';
+    if (_role == normalized || _disposed) return;
+    _role = normalized;
+    unawaited(_syncWearerLocation());
   }
 
   Future<void> reconnect() async {
@@ -60,6 +84,7 @@ class RealtimeProvider extends ChangeNotifier {
 
     _serverUrl = cleaned;
     _fallSubscription?.cancel();
+    _heartRateSubscription?.cancel();
     _connectionSubscription?.cancel();
     _apiService.dispose();
 
@@ -67,6 +92,8 @@ class RealtimeProvider extends ChangeNotifier {
     _bindApiStreams();
     await startSession();
     await _syncAlertStateFromServer();
+    await _syncDeviceStatus();
+    await _syncWearerLocation();
     _apiService.connect(token: _authToken);
     notifyListeners();
   }
@@ -161,8 +188,10 @@ class RealtimeProvider extends ChangeNotifier {
 
     await startSession();
     await _syncAlertStateFromServer();
+    await _syncDeviceStatus();
     _apiService.connect(token: _authToken);
     _startConsistencySync();
+    _startTelemetrySync();
   }
 
   void _startConsistencySync() {
@@ -174,12 +203,29 @@ class RealtimeProvider extends ChangeNotifier {
     });
   }
 
+  void _startTelemetrySync() {
+    _deviceStatusTimer ??= Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_syncDeviceStatus());
+    });
+
+    _wearerLocationTimer ??= Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(_syncWearerLocation());
+    });
+  }
+
   void _bindApiStreams() {
     _connectionSubscription = _apiService.connectionStream.listen((connected) {
       _isConnected = connected;
       if (connected) {
         unawaited(_syncAlertStateFromServer());
       }
+      notifyListeners();
+    });
+
+    _heartRateSubscription = _apiService.heartRateStream.listen((update) {
+      _latestBpm = update.bpm;
+      _latestBpmAt = update.timestamp ?? DateTime.now();
+      _lastError = null;
       notifyListeners();
     });
 
@@ -207,6 +253,111 @@ class RealtimeProvider extends ChangeNotifier {
 
       notifyListeners();
     });
+  }
+
+  Future<void> _syncDeviceStatus() async {
+    if (_disposed || _deviceStatusInFlight) return;
+    _deviceStatusInFlight = true;
+
+    try {
+      final response = await _apiService.getDeviceStatus();
+      final device = response['device'];
+      if (device is Map) {
+        final rawBpm = device['last_bpm'];
+        final bpm = rawBpm is num ? rawBpm.round() : int.tryParse('$rawBpm');
+        if (bpm != null) {
+          _latestBpm = bpm;
+          final ts = device['last_seen']?.toString();
+          _latestBpmAt = ts == null ? DateTime.now() : DateTime.tryParse(ts);
+        }
+      }
+    } catch (e) {
+      _lastError = 'device status sync failed: $e';
+    } finally {
+      _deviceStatusInFlight = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncWearerLocation() async {
+    if (_disposed || _wearerLocationInFlight) return;
+    _wearerLocationInFlight = true;
+
+    try {
+      if (_role == 'owner') {
+        await _publishOwnerLocation();
+      } else {
+        await _fetchWearerLocation();
+      }
+    } catch (e) {
+      _lastError = 'wearer location sync failed: $e';
+    } finally {
+      _wearerLocationInFlight = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _publishOwnerLocation() async {
+    final serviceEnabled = await _locationService.isServiceEnabled();
+    if (!serviceEnabled) return;
+
+    final permission = await _locationService.checkPermission();
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      return;
+    }
+
+    final position = await _locationService.getCurrentPosition();
+    await _apiService.updateWearerLocation(
+      lat: position.latitude,
+      lng: position.longitude,
+      accuracy: position.accuracy,
+      speed: position.speed,
+      heading: position.heading,
+      source: 'owner_phone',
+    );
+
+    _wearerLocation = _locationFromPosition(position);
+    _wearerLocationAt = DateTime.now();
+  }
+
+  Future<void> _fetchWearerLocation() async {
+    final response = await _apiService.getWearerLocation();
+    final location = _normalizeLocation(response['location']);
+    if (location == null) return;
+
+    _wearerLocation = location;
+    final updatedAtRaw = location['updated_at']?.toString();
+    _wearerLocationAt = updatedAtRaw == null
+        ? DateTime.now()
+        : DateTime.tryParse(updatedAtRaw);
+  }
+
+  Map<String, dynamic>? _normalizeLocation(dynamic raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    final lat = _toDouble(map['lat'] ?? map['latitude']);
+    final lng = _toDouble(map['lng'] ?? map['longitude']);
+    if (lat == null || lng == null) return null;
+
+    return {...map, 'lat': lat, 'lng': lng};
+  }
+
+  Map<String, dynamic> _locationFromPosition(Position position) {
+    return {
+      'lat': position.latitude,
+      'lng': position.longitude,
+      'accuracy_m': position.accuracy,
+      'speed_mps': position.speed,
+      'heading': position.heading,
+      'updated_at': DateTime.now().toIso8601String(),
+      'source': 'owner_phone',
+    };
+  }
+
+  double? _toDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse('$value');
   }
 
   Future<void> _syncAlertStateFromServer({bool force = false}) async {
@@ -267,7 +418,10 @@ class RealtimeProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _consistencyTimer?.cancel();
+    _deviceStatusTimer?.cancel();
+    _wearerLocationTimer?.cancel();
     _fallSubscription?.cancel();
+    _heartRateSubscription?.cancel();
     _connectionSubscription?.cancel();
     _apiService.dispose();
     super.dispose();

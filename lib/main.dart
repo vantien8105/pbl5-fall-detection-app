@@ -36,7 +36,7 @@ Future<void> _bootstrapNotifications() async {
 }
 
 Future<String> _resolveBootstrapServerUrl() async {
-  const fallback = 'http://10.0.2.2:3000';
+  const fallback = 'http://10.195.218.150:3000';
   final envUrl =
       dotenv.env['SERVER_URL'] ?? dotenv.env['SOCKET_SERVER_URL'] ?? fallback;
 

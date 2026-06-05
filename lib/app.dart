@@ -21,7 +21,7 @@ class FallDetectionApp extends StatelessWidget {
     final defaultServerUrl =
         dotenv.env['SOCKET_SERVER_URL'] ??
         dotenv.env['SERVER_URL'] ??
-        'http://10.0.2.2:3000';
+        'http://10.195.218.150:3000';
 
     return MultiProvider(
       providers: [
@@ -38,34 +38,43 @@ class FallDetectionApp extends StatelessWidget {
               NetworkConfigProvider(defaultServerUrl: defaultServerUrl)
                 ..initialize(),
         ),
-        ChangeNotifierProxyProvider2<
+        ChangeNotifierProxyProvider3<
           AlertProvider,
           NetworkConfigProvider,
+          AppProvider,
           RealtimeProvider
         >(
           create: (context) => RealtimeProvider(
             serverUrl: defaultServerUrl,
             alertProvider: context.read<AlertProvider>(),
           ),
-          update: (context, alertProvider, networkProvider, realtimeProvider) {
-            realtimeProvider?.attachAlertProvider(alertProvider);
-            realtimeProvider?.updateServerUrl(networkProvider.serverUrl);
-            context.read<FallHistoryProvider>().updateServerUrl(
-              networkProvider.serverUrl,
-            );
+          update:
+              (
+                context,
+                alertProvider,
+                networkProvider,
+                appProvider,
+                realtimeProvider,
+              ) {
+                realtimeProvider?.attachAlertProvider(alertProvider);
+                realtimeProvider?.updateServerUrl(networkProvider.serverUrl);
+                context.read<FallHistoryProvider>().updateServerUrl(
+                  networkProvider.serverUrl,
+                );
 
-            final role = context.read<AppProvider>().role == UserRole.owner
-                ? 'owner'
-                : 'relative';
-            Future.microtask(() async {
-              await NotificationService.instance.syncRegistration(
-                serverUrl: networkProvider.serverUrl,
-                role: role,
-              );
-            });
+                final role = appProvider.role == UserRole.owner
+                    ? 'owner'
+                    : 'relative';
+                realtimeProvider?.updateRole(role);
+                Future.microtask(() async {
+                  await NotificationService.instance.syncRegistration(
+                    serverUrl: networkProvider.serverUrl,
+                    role: role,
+                  );
+                });
 
-            return realtimeProvider!;
-          },
+                return realtimeProvider!;
+              },
         ),
       ],
       child: MaterialApp(

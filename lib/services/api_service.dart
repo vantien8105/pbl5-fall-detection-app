@@ -63,6 +63,34 @@ class FallDetectedEvent {
   }
 }
 
+class HeartRateUpdate {
+  const HeartRateUpdate({
+    required this.bpm,
+    required this.timestamp,
+    required this.raw,
+  });
+
+  final int bpm;
+  final DateTime? timestamp;
+  final Map<String, dynamic> raw;
+
+  factory HeartRateUpdate.fromSocketData(dynamic data) {
+    if (data is Map) {
+      final map = Map<String, dynamic>.from(data);
+      final rawBpm = map['bpm'];
+      final bpm = rawBpm is num ? rawBpm.round() : int.tryParse('$rawBpm') ?? 0;
+      final ts = map['timestamp'];
+      return HeartRateUpdate(
+        bpm: bpm,
+        timestamp: ts is String ? DateTime.tryParse(ts) : null,
+        raw: map,
+      );
+    }
+
+    return HeartRateUpdate(bpm: 0, timestamp: null, raw: {'data': data});
+  }
+}
+
 class ApiService {
   static const bool _enableVerboseLogs = bool.fromEnvironment(
     'API_VERBOSE_LOGS',
@@ -81,6 +109,8 @@ class ApiService {
 
   final StreamController<FallDetectedEvent> _fallDetectedController =
       StreamController<FallDetectedEvent>.broadcast();
+  final StreamController<HeartRateUpdate> _heartRateController =
+      StreamController<HeartRateUpdate>.broadcast();
   final StreamController<bool> _connectionController =
       StreamController<bool>.broadcast();
 
@@ -90,6 +120,7 @@ class ApiService {
 
   Stream<FallDetectedEvent> get fallDetectedStream =>
       _fallDetectedController.stream;
+  Stream<HeartRateUpdate> get heartRateStream => _heartRateController.stream;
   Stream<bool> get connectionStream => _connectionController.stream;
   bool get isConnected => _socket?.connected ?? false;
 
@@ -141,6 +172,41 @@ class ApiService {
     Map<String, String>? headers,
   }) async {
     return _getJson(path: path, headers: headers);
+  }
+
+  Future<Map<String, dynamic>> getDeviceStatus({
+    Map<String, String>? headers,
+  }) async {
+    return _getJson(path: '/api/device/status', headers: headers);
+  }
+
+  Future<Map<String, dynamic>> getWearerLocation({
+    Map<String, String>? headers,
+  }) async {
+    return _getJson(path: '/api/wearer-location', headers: headers);
+  }
+
+  Future<Map<String, dynamic>> updateWearerLocation({
+    required double lat,
+    required double lng,
+    double? accuracy,
+    double? speed,
+    double? heading,
+    String source = 'owner_phone',
+    Map<String, String>? headers,
+  }) {
+    return _postJson(
+      path: '/api/wearer-location',
+      headers: headers,
+      body: {
+        'lat': lat,
+        'lng': lng,
+        'accuracy': accuracy,
+        'speed': speed,
+        'heading': heading,
+        'source': source,
+      },
+    );
   }
 
   Future<List<Map<String, dynamic>>> getFallHistory({
@@ -239,6 +305,7 @@ class ApiService {
     _disposed = true;
     disconnect();
     _fallDetectedController.close();
+    _heartRateController.close();
     _connectionController.close();
   }
 
@@ -299,6 +366,10 @@ class ApiService {
 
     socket.on('fallProcessingUpdated', (data) {
       _emitFallEvent(data);
+    });
+
+    socket.on('heartRateUpdated', (data) {
+      _emitHeartRate(data);
     });
 
     socket.connect();
@@ -405,6 +476,14 @@ class ApiService {
     if (!_fallDetectedController.isClosed) {
       _fallDetectedController.add(event);
     }
+  }
+
+  void _emitHeartRate(dynamic data) {
+    final update = HeartRateUpdate.fromSocketData(data);
+    if (_heartRateController.isClosed) {
+      return;
+    }
+    _heartRateController.add(update);
   }
 
   void _safeDebugLog(String message) {
