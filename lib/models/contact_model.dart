@@ -1,30 +1,55 @@
 class ContactModel {
-  const ContactModel({required this.name, required this.phone});
+  const ContactModel({
+    this.id,
+    required this.name,
+    required this.phone,
+    this.priority,
+  });
 
+  final int? id;
   final String name;
   final String phone;
+  final int? priority;
 
-  ContactModel copyWith({String? name, String? phone}) {
-    return ContactModel(name: name ?? this.name, phone: phone ?? this.phone);
+  ContactModel copyWith({int? id, String? name, String? phone, int? priority}) {
+    return ContactModel(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      phone: phone ?? this.phone,
+      priority: priority ?? this.priority,
+    );
+  }
+
+  factory ContactModel.fromDb(Map<String, Object?> row) {
+    return ContactModel(
+      id: row['id'] as int?,
+      name: (row['name'] ?? '').toString(),
+      phone: (row['phone'] ?? '').toString(),
+      priority: row['priority'] as int?,
+    );
+  }
+
+  Map<String, String> toJson() {
+    return {'name': name, 'phone': phone};
   }
 }
 
 class EmergencyContactData {
-  const EmergencyContactData({
-    required this.priorityCallContacts,
-    required this.broadcastSmsContacts,
-  });
+  const EmergencyContactData({required this.emergencyContacts});
 
-  final List<ContactModel> priorityCallContacts;
-  final List<ContactModel> broadcastSmsContacts;
+  final List<ContactModel> emergencyContacts;
 
-  EmergencyContactData copyWith({
-    List<ContactModel>? priorityCallContacts,
-    List<ContactModel>? broadcastSmsContacts,
-  }) {
+  EmergencyContactData copyWith({List<ContactModel>? emergencyContacts}) {
     return EmergencyContactData(
-      priorityCallContacts: priorityCallContacts ?? this.priorityCallContacts,
-      broadcastSmsContacts: broadcastSmsContacts ?? this.broadcastSmsContacts,
+      emergencyContacts: emergencyContacts ?? this.emergencyContacts,
     );
+  }
+
+  List<Map<String, String>> priorityCallContactsJson() {
+    return emergencyContacts.map((contact) => contact.toJson()).toList();
+  }
+
+  List<Map<String, String>> broadcastSmsContactsJson() {
+    return emergencyContacts.map((contact) => contact.toJson()).toList();
   }
 }

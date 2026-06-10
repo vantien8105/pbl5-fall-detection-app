@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/app_provider.dart';
+import '../../providers/network_config_provider.dart';
+import '../../providers/realtime_provider.dart';
 import 'contact_settings.dart';
 import 'location_settings.dart';
 import 'profile_settings.dart';
@@ -12,6 +14,8 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appProvider = context.watch<AppProvider>();
+    final networkProvider = context.watch<NetworkConfigProvider>();
+    final realtimeProvider = context.watch<RealtimeProvider>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -52,18 +56,66 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 10),
           _settingsCard(
             children: [
+              if (appProvider.role == UserRole.owner)
+                _settingTile(
+                  icon: Icons.person,
+                  title: 'Edit Owner Profile',
+                  subtitle: 'Name, age, gender, mobility, address, avatar',
+                  onTap: () => _openProfileEditor(context, true),
+                )
+              else
+                _settingTile(
+                  icon: Icons.family_restroom,
+                  title: 'Edit Relative Profile',
+                  subtitle: 'Name, age, relationship, address, avatar',
+                  onTap: () => _openProfileEditor(context, false),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _sectionTitle('Network'),
+          const SizedBox(height: 10),
+          _settingsCard(
+            children: [
               _settingTile(
-                icon: Icons.person,
-                title: 'Edit Owner Profile',
-                subtitle: 'Name, age, gender, mobility, address, avatar',
-                onTap: () => _openProfileEditor(context, true),
+                icon: Icons.router,
+                title: 'Laptop LAN Server URL',
+                subtitle: networkProvider.serverUrl,
+                onTap: () => _openLanIpDialog(context, networkProvider),
               ),
               const Divider(height: 1),
               _settingTile(
-                icon: Icons.family_restroom,
-                title: 'Edit Relative Profile',
-                subtitle: 'Name, age, relationship, address, avatar',
-                onTap: () => _openProfileEditor(context, false),
+                icon: Icons.network_check,
+                title: 'Test Realtime Connection',
+                subtitle: realtimeProvider.isConnected
+                    ? 'Connected'
+                    : 'Disconnected',
+                onTap: () async {
+                  final result = await realtimeProvider.testServerConnection();
+                  if (!context.mounted) {
+                    return;
+                  }
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(result)));
+                },
+              ),
+              const Divider(height: 1),
+              _settingTile(
+                icon: Icons.restore,
+                title: 'Reset to Default URL',
+                subtitle: 'Use .env value again',
+                onTap: () async {
+                  await networkProvider.resetToDefault();
+                  if (!context.mounted) {
+                    return;
+                  }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Server URL reset to default'),
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -145,6 +197,80 @@ class SettingsScreen extends StatelessWidget {
       MaterialPageRoute<void>(
         builder: (_) => ProfileSettingsScreen(isOwner: isOwner),
       ),
+    );
+  }
+
+  Future<void> _openLanIpDialog(
+    BuildContext context,
+    NetworkConfigProvider networkProvider,
+  ) async {
+    final controller = TextEditingController();
+    final current = networkProvider.serverUrl;
+    final match = RegExp(r'^https?://([^:/]+)').firstMatch(current);
+    if (match != null) {
+      controller.text = match.group(1) ?? '';
+    }
+
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Set Laptop LAN IP'),
+          content: Form(
+            key: formKey,
+            child: TextFormField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                hintText: 'Example: 10.195.218.150',
+                labelText: 'Laptop IPv4',
+              ),
+              validator: (value) {
+                final ip = (value ?? '').trim();
+                final ipv4 = RegExp(
+                  r'^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$',
+                );
+                if (!ipv4.hasMatch(ip)) {
+                  return 'Enter a valid IPv4 address';
+                }
+                return null;
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (!(formKey.currentState?.validate() ?? false)) {
+                  return;
+                }
+
+                await networkProvider.setLaptopLanIp(controller.text.trim());
+                if (!dialogContext.mounted) {
+                  return;
+                }
+                Navigator.of(dialogContext).pop();
+                if (!context.mounted) {
+                  return;
+                }
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Saved server URL: ${networkProvider.serverUrl}',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
     );
   }
 }
